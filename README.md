@@ -6,7 +6,7 @@ It builds a multi-agency transit network from OpenStreetMap and GTFS feeds, rout
 
 All routing runs on your own machine with [r5r](https://ipeagit.github.io/r5r/). No address or coordinate is sent to an outside service.
 
-> **The data in this repository are synthetic.** `data/origins/origins.csv` holds 5,000 synthetic origins, not patients. **[One sentence on how they were generated: confirm before release.]** Every table and figure under `outputs/` comes from these synthetic origins.
+> **The data in this repository are synthetic.** data/origins/origins.csv holds 5,000 synthetic origins, not patients. They were drawn from a synthetic pediatric population built only from public sources. Points were placed at random along local and secondary roads within census tracts. The number in each tract reflects its child population, Medicaid coverage and child poverty (American Community Survey and Census small-area estimates), scaled to the hospital's published admissions by county, or to a modeled share where none is published. Each point's age band, payer, race, ethnicity and household language were drawn from tract-level distributions; pedsnet_weight matches the sample to PEDSnet's published demographic mix. No patient record was used. The generating script is not part of this repository.
 
 ## Two ways to use it
 
