@@ -39,9 +39,6 @@
 #   that window, preserving time of day.
 #
 #   So a result means "a typical Tuesday at 14:20", not "that specific Tuesday".
-#   Same caveat the drive-time script carries about Valhalla's weekly traffic
-#   profile, for the same reason, and it also collapses the calendar to seven
-#   days, which is what keeps the number of r5r calls bounded.
 ################################################################################
 
 source(here::here("R", "00_config.R"))
