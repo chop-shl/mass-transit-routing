@@ -19,6 +19,7 @@ outputs/*/route/
 outputs/*/archive/
 outputs/*/scratch/
 outputs/
+outputs/run_02
 data/fy26_2.csv
 rosm.cache/
 
@@ -30,5 +31,7 @@ outputs/*/tables/*.png
 *.log
 data/smoke_test_results.rds
 
+.Rprofile
 
+R/smoke_test_r5r.R
 
