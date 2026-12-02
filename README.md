@@ -157,11 +157,11 @@ Street extracts, downloaded feeds, the built network and the per-call routing fi
 
 ## Citation
 
-Kampfschulte A. *Transit Access to Care: open-source public transit routing for access-to-care analysis* [software]. Version 1.0.0. Zenodo; 2026. **[DOI]**
+Kampfschulte A. *Transit Access to Care: open-source public transit routing for access-to-care analysis* [software]. Version 1.0.0. Zenodo; 2026. **10.5281/zenodo.24739871**
 
 ## License
 
-Code: **[MIT]**. See `LICENSE`.
+Code: **MIT**. See `LICENSE`.
 
 Street data are © OpenStreetMap contributors, under the Open Database License. Transit feeds are subject to each agency's terms. Neither is redistributed here.
 
