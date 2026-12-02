@@ -13,6 +13,7 @@ rjavaenv/
 *.dat
 data/gtfs_raw/
 data/network/*.zip
+data/encounters/
 
 # routing output (03 regenerates)
 outputs/*/route/
