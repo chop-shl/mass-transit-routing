@@ -1,11 +1,11 @@
 ################################################################################
-#                            05_route_encounters.R
+#                            route_encounters.R
 #
 # Operational tool. Point it at a patient-encounter extract, name the columns,
 # and it returns the same table with transit travel time and its components
 # appended.
 #
-#     Rscript R/05_route_encounters.R
+#     Rscript R/route_encounters.R
 #
 # Everything is configured in the CONFIG block below. Everything else comes from
 # 00_config.R, and the network is the one 01_network.R already built — this
