@@ -18,6 +18,9 @@ data/network/*.zip
 outputs/*/route/
 outputs/*/archive/
 outputs/*/scratch/
+outputs/
+data/fy26_2.csv
+rosm.cache/
 
 # intermediate tables (04 regenerates)
 outputs/*/tables/*.rds
@@ -26,3 +29,6 @@ outputs/*/tables/*.png
 # logs and scratch
 *.log
 data/smoke_test_results.rds
+
+
+

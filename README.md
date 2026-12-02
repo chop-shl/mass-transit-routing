@@ -1,189 +1,167 @@
 # Transit Access to Care
 
-An arrival-framed public transit routing pipeline for measuring how patients reach care sites using public transit.
+An R pipeline that measures how patients can reach care sites by public transit.
 
-The pipeline takes geocoded patient addresses and routes each patient to every care site, at every hour of the day, over a multi-agency transit network. It answers questions like: *Can this patient reach any of our sites by transit? Which site is closest? How does that change across the day? Who has no transit access at all?*
+It builds a multi-agency transit network from OpenStreetMap and GTFS feeds, routes every origin to every care site for each appointment hour, and summarizes access by trip, by patient and by site. Routing is **arrival-framed**: for each appointment time it finds the latest departure that still arrives on time.
 
----
+All routing runs on your own machine with [r5r](https://ipeagit.github.io/r5r/). No address or coordinate is sent to an outside service.
 
-## What the pipeline produces
+> **The data in this repository are synthetic.** `data/origins/origins.csv` holds 5,000 synthetic origins, not patients. **[One sentence on how they were generated: confirm before release.]** Every table and figure under `outputs/` comes from these synthetic origins.
 
-Four tables, each at a different level of detail:
+## Two ways to use it
 
-| Table | One row per | Answers |
-|-------|-------------|---------|
-| **1. patient × site × hour** | patient, site, arrival hour | What does this specific trip look like? |
-| **2. patient × site** | patient, site | How good is this patient's access to this site across the day? |
-| **3. patient** | patient | What are this patient's options overall? |
-| **4. site** | site | Who can reach this site, how hard is the trip, and whose closest option is it? |
+| Use | Scripts | Input |
+|---|---|---|
+| **Access study.** Route a fixed set of origins to every site across a grid of appointment hours and walking scenarios. | `01` → `03` → `04` → `05` | A CSV of origins with an ID, latitude and longitude |
+| **Encounter routing.** Add transit travel time to a patient-encounter extract, one row per encounter, each with its own appointment time and site. | `01`, then `route_encounters.R` | An encounter extract with coordinates, an appointment time and a facility |
 
-Routing is **arrival-framed**: for each target arrival hour, the pipeline finds the *latest* time a patient could leave home and still arrive on time.
+## What you need
 
-All routing runs **locally on your machine**. No patient address is ever sent to an external service, which is what makes the workflow compatible with HIPAA and similar data governance rules.
+- **R** (developed with 4.6.1) and **Java 21 (JDK)**, which r5r requires.
+- **R packages:**
 
----
+  ```r
+  install.packages(c("here", "r5r", "rJava", "jsonlite", "dplyr", "tidyr", "tibble", "readr", "zip",
+                     "sf", "ggplot2", "kableExtra", "tigris", "ggspatial", "nhdplusTools"))
+  ```
 
-## Before you start: what you need to prepare
+  The last six are used only for the figures and the encounter tool.
+- **[osmium-tool](https://osmcode.org/osmium-tool/)** on your PATH, only if you merge several street extracts or clip them to a bounding box.
+- **Memory.** The Java heap is set in `R/00_config.R` (`JAVA_HEAP`, 20 GB by default). Set it below your machine's RAM; smaller regions need less.
 
-Running this successfully takes some setup. Here is everything, in order.
+You supply four things:
 
-### 1. Install R and the required packages
+1. **Street network.** One or more OpenStreetMap `.pbf` extracts that cover every origin and every site, from [Geofabrik](https://download.geofabrik.de/) or similar. Put them in `data/osm/`.
+2. **Transit feeds.** The direct `.zip` URL of the GTFS feed of every agency a patient might use. [Mobility Database](https://mobilitydatabase.org/) and [Transitland](https://www.transit.land/) list them.
+3. **Origins.** A CSV with an ID, a latitude and a longitude column. Rows without coordinates are dropped.
+4. **Care sites.** An ID, a name and coordinates for each.
 
-Install [R](https://cran.r-project.org/) (and optionally [RStudio](https://posit.co/download/rstudio-desktop/)). Then install the packages the script uses:
+## Set up
 
-```r
-install.packages(c("tidyverse", "r5r", "digest", "zip"))
-```
+Everything is configured in `R/00_config.R`.
 
-### 2. Install Java
+| Setting | What it is |
+|---|---|
+| `DATE` | The analysis date. It must fall inside every feed's service range. |
+| `ARRIVALS` | Appointment hours to test (default 9:00 to 16:00). |
+| `CLIP_PBF` | Bounding box used to clip the street extracts. `NULL` skips clipping. |
+| `cfg$facilities` | Care sites: `site_id`, `site_name`, `lon`, `lat`. |
+| `cfg$gtfs$feeds` | Named vector of feed URLs. Each name becomes that agency's prefix. |
+| `cfg$origins` | The origins file and its ID, latitude and longitude column names. |
+| `cfg$scenarios` | Walking speed and maximum walk per leg. One scenario is marked primary. |
+| `cfg$routing` | Maximum trip duration (90 minutes), maximum rides (3), threads, batch size, resume. |
+| `cfg$run_id` | Names the output folder, `outputs/<run_id>/`. |
 
-`r5r` runs on Java under the hood. You need **Java 21 (JDK)** installed.
+The defaults describe a pediatric population (walking speed 3.6 km/h, at most 15 minutes per walking leg). Review them for your own.
 
-- Download from [Adoptium Temurin](https://adoptium.net/) (free, works on Windows/Mac/Linux).
-- After installing, restart R and confirm it is found:
+## Run
 
-```r
-rJavaEnv::java_check_version_rjava()   # or simply run r5r and watch for Java errors
-```
-
-### 3. Download a street network (`.pbf` file)
-
-`r5r` needs the road/sidewalk network for the walking parts of each trip. This comes from **OpenStreetMap**, as a `.pbf` file.
-
-- Download an extract for your metro area from [Geofabrik](https://download.geofabrik.de/) or [BBBike](https://extract.bbbike.org/).
-- Pick an area that **covers all your patients and all your care sites**
-- Save the `.pbf` file into your **network directory** (`network_dir`).
-
-### 4. Find the GTFS feeds for every transit agency in your region
-
-**GTFS** is the standard format transit agencies use to publish their schedules. Each agency publishes its own feed as a `.zip` file at a public URL.
-
-You need to find the feed URL for **every agency a patient might realistically use** to reach your sites. In a multi-agency region, a single trip can cross agencies (e.g. a local bus to a regional rail line).
-
-Where to find feed URLs:
-
-- The agency's own developer/open-data page (search *"[agency name] GTFS"* or *"[agency name] developer resources"*).
-- Aggregators like [Mobility Database](https://mobilitydatabase.org/) or [Transitland](https://www.transit.land/) — searchable directories of GTFS feeds worldwide.
-
-Put each feed name and URL into the `gtfs_feeds` list in the config (see below). Use the **direct download link** to the `.zip`.
-
-> **Some feeds are nested** — a downloaded `.zip` that contains more `.zip` files inside it (for example, separate bus and rail feeds bundled together). The script automatically detects and unpacks these, so you don't need to handle it yourself.
-
-### 5. Prepare your patient file
-
-A CSV with, at minimum:
-
-- a **patient ID** column,
-- a **latitude** column,
-- a **longitude** column.
-
-> Patients must already be **geocoded** (have lat/lon). Rows with missing coordinates are automatically dropped before routing.
-
----
-
-## Configuring the pipeline
-
-Open the script and edit the `CONFIGURE` block. Every setting you need is here.
-
-### Directories
+Open `mass-transit-routing.Rproj`, or start R in the repository root, and run the scripts in order:
 
 ```r
-network_dir <- ".../Data/Network"        # holds your .pbf and downloaded GTFS feeds
-hash_dir    <- ".../Data/Network/Hash"    # bookkeeping for change detection (auto-created)
+source("R/01_network.R")          # build and check the network
+source("R/03_route.R")            # route
+source("R/04_aggregate.R")        # build the tables
+source("R/05_figures_tables.R")   # tables, figure and maps
 ```
 
-The **network directory must already exist** and contain your `.pbf` file before you run. The hash directory is created automatically if missing.
+**`01_network.R`** clips and merges the street extracts, downloads each feed (unpacking feeds that ship as nested zips), and prefixes route IDs with the agency name so a trip's agencies can be counted. It then checks that every feed has service on the analysis date, reports the window of dates all feeds share, builds the network, and writes `data/network/network_manifest.json`. It stops if a feed has no service that day. The first build takes a few minutes; later runs reuse it.
 
-### Patient file
+**`03_route.R`** makes two passes and writes one file per routing call to `outputs/<run_id>/route/`:
 
-```r
-patient_file     <- ".../patients.csv"    # path to your geocoded patient CSV
-patient_id_field <- "patient_id"          # your ID column name
-lat_field        <- "lat"                 # your latitude column name
-lon_field        <- "lon"                 # your longitude column name
+- *Population pass:* all origins, at the top of each hour, for every scenario, with each trip broken into access, wait, ride, transfer and egress time.
+- *Temporal pass:* a seeded sample of 1,000 origins, every 2 minutes within each hour, for the primary scenario. This measures how much the answer moves within and between hours.
+
+It also computes a free-flow drive time from every origin to every site, for comparison. The run can be stopped and restarted: finished calls are skipped.
+
+**`04_aggregate.R`** builds the analysis tables. It does no routing, so thresholds and definitions can change without re-routing.
+
+**`05_figures_tables.R`** writes the summary tables, the within-day range figure and the maps to `outputs/<run_id>/manuscript/`.
+
+There is no `02`: origins are supplied as a file.
+
+## Outputs
+
+Written to `outputs/<run_id>/tables/`:
+
+| Table | One row per | Holds |
+|---|---|---|
+| `od_hour` | origin × site × arrival hour × scenario | Latest departure, total time and its parts, routes, rides, transfers, agencies, reachable or not, travel-time band |
+| `od_pair` | origin × site × scenario | Share of hours reachable, median time, whether the band changes across the day |
+| `origin_level` | origin × scenario | Sites reachable; the transit-fastest site; the nearest site by straight line and by car; whether they differ, and the minutes lost by going to the nearest |
+| `site_level` | site × scenario | Origins that can reach it, median time and its parts, origins for whom it is the fastest site |
+| `od_instant`, `od_instant_hour` | origin × site × arrival instant; origin × site × hour | The temporal pass: travel time at each instant, and its percentiles and spread within the hour |
+
+Every table carries the analysis date and the service window.
+
+## Routing a patient-encounter extract
+
+`R/route_encounters.R` returns your extract with transit travel time appended. It uses the network `01_network.R` built and never downloads or rebuilds anything. Set these in its `CONFIG` block:
+
+- `IN_PATH`, `OUT_PATH`
+- the names of your latitude, longitude, appointment date-time, facility and ID columns
+- `FACILITY_PATTERNS`: text patterns that map your facility field to a `site_id`
+- `ROUND_MINUTES` (default 15): appointment times are rounded down to this grid, so encounters in the same slot share one routing call
+
+Each encounter is mapped to the same weekday inside the service window, keeping its time of day. A result therefore means "a typical Tuesday at 14:20", not that calendar date.
+
+Added columns include the site, the latest departure, transit minutes and their parts, the share of the trip spent off a vehicle, rides and transfers, agencies used, straight-line distance, free-flow drive time, and `route_status`:
+
+| `route_status` | Meaning |
+|---|---|
+| `ok`, `ok_walk_only` | Routed; the second used no vehicle |
+| `unreachable` | No trip within the maximum duration and walking limits |
+| `bad_coordinates`, `unparsed_datetime`, `no_facility_match`, `unmappable_date` | The row could not be routed, and why |
+
+Route shapes for chosen encounters can be written to a GeoPackage; this is optional and slow.
+
+## Privacy
+
+- Routing runs in-process against a network on your machine. No origin, address or encounter leaves it.
+- The pipeline contacts the internet only for public data: the transit feeds (`01`), and county boundaries and water areas for map backgrounds (`05`). Those requests name counties, never origins.
+- **The encounter tool's output contains patient coordinates.** Its default paths are inside the repository. Point `IN_PATH` and `OUT_PATH` somewhere outside the repository and outside any synced folder before you run it.
+- Do not commit patient data. The only origins that belong in `data/origins/` are synthetic.
+
+## Reading the results
+
+- Times are **scheduled** service: no delays, bunching or crowding.
+- **Unreachable** means no trip exists within the maximum trip duration and walking limits. It is a result, not missing data.
+- Results are valid for the **service window** stamped on every table. Schedules change several times a year.
+- The drive-time comparison is free-flow; congestion is not modeled.
+- If a feed uses `frequencies.txt`, routing involves random draws and a run is not exactly repeatable. `01` warns when this applies.
+
+## Reproducibility
+
+`network_manifest.json` records the R and r5r versions, the Java heap, the git commit, each street extract, and each feed's version, download time and service range. Outputs are kept by `run_id`, and `run_telemetry.rds` logs the time and size of every routing call.
+
+Developed with R 4.6.1, r5r 2.4.0 and Java 21 on Windows. On Windows, `01` downloads feeds through the system certificate store so that it works behind institutional network inspection.
+
+## Repository layout
+
+```
+R/
+  00_config.R            all settings
+  01_network.R           build and check the network
+  03_route.R             route the origin set
+  04_aggregate.R         build the tables
+  05_figures_tables.R    tables, figure and maps
+  route_encounters.R     route an encounter extract
+data/
+  origins/origins.csv    synthetic origins
+  network/               network manifest and feed validation report
+  osm/                   your street extracts (not tracked)
+outputs/<run_id>/        tables and figures
 ```
 
-### Care sites (destinations)
+Street extracts, downloaded feeds, the built network and the per-call routing files are not tracked.
 
-```r
-destinations <- data.frame(
-  id  = c("SITE_A", "SITE_B", ...),       # your site names
-  lon = c(-75.19, -75.40, ...),           # site longitudes
-  lat = c( 39.94,  40.08, ...)            # site latitudes
-)
-```
+## Citation
 
-One row per care site. Add or remove rows for however many sites you have.
+Kampfschulte A. *Transit Access to Care: open-source public transit routing for access-to-care analysis* [software]. Version 1.0.0. Zenodo; 2026. **[DOI]**
 
-### Transit feeds
+## License
 
-```r
-gtfs_feeds <- c(
-  agency_one = "https://.../feed.zip",
-  agency_two = "https://.../feed.zip",
-  ...
-)
-```
+Code: **[MIT]**. See `LICENSE`.
 
-One entry per agency (see step 4 above).
+Street data are © OpenStreetMap contributors, under the Open Database License. Transit feeds are subject to each agency's terms. Neither is redistributed here.
 
-### Routing parameters
-
-These define what counts as a reasonable transit trip. **The defaults reflect a pediatric population and should be reviewed for your use case.**
-
-| Parameter | Default | What it means | Consider changing if… |
-|-----------|---------|---------------|------------------------|
-| `mode` | `"TRANSIT"` | Travel modes allowed | You want walk-only or other modes |
-| `max_trip_duration` | `60` | Longest trip to model, in minutes. Trips beyond this are treated as unreachable | Your region is more spread out (try 90–120) |
-| `max_walk_time` | `15` | Longest walk to/from a stop, per leg, in minutes | Your population walks more or less |
-| `walk_speed` | `3.6` | Walking speed in km/h | Your population is able to walk faster |
-| `max_rides` | `3` | Max vehicles per trip (3 = up to 2 transfers) | You want to allow more/fewer transfers |
-| `batch_size` | `1000` | Patients routed per batch. Affects memory use, not results | You hit memory limits (lower it) |
-
-### Analysis window
-
-```r
-timezone         <- "America/New_York"    # your region's timezone
-arrival_hours    <- 6:17                  # hours to test (6 = 6am ... 17 = 5pm)
-analysis_weekday <- "Wednesday"           # representative weekday to analyze
-```
-
-Set `arrival_hours` to span your clinical day. The pipeline picks the analysis weekday closest to the middle of the date range your feeds are valid for.
-
-### Java memory
-
-```r
-java_memory <- "-Xmx25G"                  # max memory r5r can use
-```
-
-`-Xmx25G` means 25 GB. Set this comfortably below your machine's total RAM. Large patient counts and dense networks need more; lower it if you have less RAM available.
-
----
-
-## Running it
-
-Once everything above is set:
-
-1. Confirm your `.pbf` file is sitting in `network_dir`.
-2. Open the script and run it top to bottom.
-
-On the **first run**, `r5r` builds the transit network from your `.pbf` and GTFS feeds — this takes a few minutes and only happens once. It rebuilds automatically only when a feed actually changes.
-
-The four output tables are created as objects in your R session (`patient_transit_arrival`, `patient_site_summary`, `patient_level`, `site_level_summary`).
-
----
-
-## How it works (high level)
-
-1. **Read patients** — load the CSV, standardize the ID/lat/lon columns, keep all other fields.
-2. **Download GTFS** — fetch each agency feed, unpack any nested zips.
-3. **Detect changes** — hash every network file so unchanged feeds aren't reprocessed on re-runs.
-4. **Prefix routes by agency** — tag each route with its agency name (only for new/changed feeds), so the pipeline can count how many agencies a trip uses.
-5. **Set the validity window** — find the date range where all feeds overlap, and pick the analysis date inside it.
-6. **Build the network** — compile the `.pbf` + GTFS into a routable network.
-7. **Route** — for every patient, site, and arrival hour, find the latest feasible departure and break the trip into walk/wait/ride/transfer components.
-8. **Summarize** — roll the results up into the four tables.
-
-Because results only reflect the schedules in the feeds you used, every output table is stamped with the **service window** — the range of dates those results are valid for. Transit schedules change several times a year, so a result is a snapshot valid for a bounded period, not a permanent property of an address.
-
----
